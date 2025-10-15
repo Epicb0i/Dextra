@@ -1,0 +1,155 @@
+
+// ========== PIN DEFINITIONS ==========
+#define SERVO_PIN       12   // Servo motor pin
+#define SWITCH_GRASP    15   // Switch 1A - Grasp
+#define SWITCH_RELEASE  14   // Switch 1B - Release
+#define LED_PIN          2   // External LED
+#define BUZZER_PIN       4   // Buzzer
+#define FLASH_LED       33   // Built-in flash LED (ESP32-CAM)
+
+// ========== SERVO SETTINGS ==========
+#define SERVO_FREQ   50
+#define MIN_PULSE    500
+#define MAX_PULSE   2400
+#define OPEN_ANGLE     0
+#define CLOSE_ANGLE  120
+
+// ========== GLOBAL VARIABLES ==========
+int currentAngle = OPEN_ANGLE;
+int targetAngle  = OPEN_ANGLE;
+bool isMoving = false;
+int gripCount = 0;
+unsigned long lastSwitchTime = 0;
+
+// ========== FUNCTION DECLARATIONS ==========
+void writeServoAngle(int angle);
+
+// ========== SETUP ==========
+void setup() {
+  Serial.begin(115200);
+  delay(1000);
+
+  Serial.println("\n================================");
+  Serial.println(" DEXTRA Orthosis - FULL VERSION ");
+  Serial.println("================================\n");
+
+  // ----- Servo Setup -----
+  #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+    ledcAttach(SERVO_PIN, SERVO_FREQ, 16);
+  #else
+    ledcSetup(0, SERVO_FREQ, 16);
+    ledcAttachPin(SERVO_PIN, 0);
+  #endif
+
+  writeServoAngle(OPEN_ANGLE);  // Start in open position
+
+  // ----- Pin Configuration -----
+  pinMode(SWITCH_GRASP, INPUT_PULLUP);
+  pinMode(SWITCH_RELEASE, INPUT_PULLUP);
+  pinMode(LED_PIN, OUTPUT);
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(FLASH_LED, OUTPUT);
+
+  // ----- Startup Sequence -----
+  Serial.println("Running startup sequence...");
+  for (int i = 0; i < 3; i++) {
+    digitalWrite(LED_PIN, HIGH);
+    digitalWrite(FLASH_LED, HIGH);
+    tone(BUZZER_PIN, 2000, 100);
+    delay(200);
+    digitalWrite(LED_PIN, LOW);
+    digitalWrite(FLASH_LED, LOW);
+    delay(200);
+  }
+
+  Serial.println("\n✓ System Ready!\n");
+  Serial.println("Switch Controls:");
+  Serial.println("  LEFT  (1A) → GRASP");
+  Serial.println("  RIGHT (1B) → RELEASE\n");
+}
+
+// ========== MAIN LOOP ==========
+void loop() {
+  bool graspPressed = (digitalRead(SWITCH_GRASP) == LOW);
+  bool releasePressed = (digitalRead(SWITCH_RELEASE) == LOW);
+
+  // Simple debounce logic
+  if (millis() - lastSwitchTime < 300) return;
+
+  // ----- GRASP -----
+  if (graspPressed && !isMoving && targetAngle != CLOSE_ANGLE) {
+    lastSwitchTime = millis();
+    Serial.println("━━━━━━━━━━━━━━━━━━━━━━");
+    Serial.println("⚡ GRASP INITIATED");
+    Serial.println("━━━━━━━━━━━━━━━━━━━━━━");
+
+    targetAngle = CLOSE_ANGLE;
+    isMoving = true;
+
+    digitalWrite(LED_PIN, HIGH);
+    digitalWrite(FLASH_LED, HIGH);
+
+    tone(BUZZER_PIN, 2000, 150);
+  }
+
+  // ----- RELEASE -----
+  else if (releasePressed && !isMoving && targetAngle != OPEN_ANGLE) {
+    lastSwitchTime = millis();
+    Serial.println("━━━━━━━━━━━━━━━━━━━━━━");
+    Serial.println("🔓 RELEASE INITIATED");
+    Serial.println("━━━━━━━━━━━━━━━━━━━━━━");
+
+    targetAngle = OPEN_ANGLE;
+    isMoving = true;
+    gripCount++;
+
+    // Two short beeps for release
+    tone(BUZZER_PIN, 2500, 100);
+    delay(150);
+    tone(BUZZER_PIN, 2500, 100);
+
+    if (gripCount % 5 == 0) {
+      Serial.print("\n📊 Total grips: ");
+      Serial.println(gripCount);
+      Serial.println();
+    }
+  }
+
+  // ----- Smooth Servo Movement -----
+  if (isMoving) {
+    if (currentAngle < targetAngle) {
+      currentAngle += 2;
+      if (currentAngle > targetAngle) currentAngle = targetAngle;
+    } else if (currentAngle > targetAngle) {
+      currentAngle -= 2;
+      if (currentAngle < targetAngle) currentAngle = targetAngle;
+    }
+
+    writeServoAngle(currentAngle);
+    delay(20);
+
+    if (currentAngle == targetAngle) {
+      isMoving = false;
+      digitalWrite(LED_PIN, LOW);
+      digitalWrite(FLASH_LED, LOW);
+
+      Serial.print("✓ Position: ");
+      Serial.print(currentAngle);
+      Serial.println("°\n");
+    }
+  }
+}
+
+// ========== SERVO CONTROL FUNCTION ==========
+void writeServoAngle(int angle) {
+  angle = constrain(angle, 0, 180);
+
+  int pulseWidth = map(angle, 0, 180, MIN_PULSE, MAX_PULSE);
+  int dutyCycle = (pulseWidth * 65536) / (1000000 / SERVO_FREQ);
+
+  #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+    ledcWrite(SERVO_PIN, dutyCycle);
+  #else
+    ledcWrite(0, dutyCycle);
+  #endif
+}
